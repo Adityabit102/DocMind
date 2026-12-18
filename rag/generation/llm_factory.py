@@ -7,8 +7,6 @@ local Ollama which needs no key. This keeps the app answerable in local-first mo
 
 from __future__ import annotations
 
-from functools import lru_cache
-
 from langchain_core.language_models import BaseLanguageModel
 
 from app.config import Settings, get_settings
@@ -77,20 +75,33 @@ def _resolve_provider(settings: Settings) -> str:
     return "ollama"
 
 
-def build_llm(settings: Settings | None = None, streaming: bool = False) -> BaseLanguageModel:
-    """Construct the effective chat LLM for the resolved provider."""
+def build_llm(
+    settings: Settings | None = None,
+    streaming: bool = False,
+    temperature: float | None = None,
+) -> BaseLanguageModel:
+    """Construct the effective chat LLM for the resolved provider.
+
+    ``temperature`` overrides the configured value for this one model instance.
+    """
     settings = settings or get_settings()
+    if temperature is not None:
+        settings = settings.model_copy(update={"llm_temperature": temperature})
     provider = _resolve_provider(settings)
-    if provider == "groq":
-        return _build_groq(settings, streaming)
-    if provider == "openai":
-        return _build_openai(settings, streaming)
-    if provider == "anthropic":
-        return _build_anthropic(settings, streaming)
-    return _build_ollama(settings, streaming)
+    builder = {
+        "groq": _build_groq,
+        "openai": _build_openai,
+        "anthropic": _build_anthropic,
+    }.get(provider, _build_ollama)
+    llm = builder(settings, streaming)
+    fallbacks = [m.strip() for m in settings.llm_fallback_models.split(",") if m.strip()]
+    if not fallbacks or provider not in ("groq", "openai"):
+        return llm
+    # When the main model is rate-limited, retry the same call on the next model.
+    import openai
 
+    backups = [
+        builder(settings.model_copy(update={"llm_model": m}), streaming) for m in fallbacks
+    ]
+    return llm.with_fallbacks(backups, exceptions_to_handle=(openai.RateLimitError,))  # type: ignore[return-value]
 
-@lru_cache
-def get_llm() -> BaseLanguageModel:
-    """Process-wide cached non-streaming LLM."""
-    return build_llm()

@@ -37,6 +37,7 @@ class RetrievalOverrides:
     top_k: int | None = None
     enable_query_expansion: bool | None = None
     enable_hyde: bool | None = None
+    enable_reranking: bool | None = None
     enable_context_compression: bool | None = None
     document_ids: list[str] | None = None
     tags: list[str] | None = None

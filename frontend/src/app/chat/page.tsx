@@ -364,7 +364,7 @@ export default function ChatPage() {
                   {turn.content}
                 </div>
               ) : (
-                <div className="max-w-[88%]">
+                <div className="max-w-[88%]" data-answer>
                   <div className="card px-5 py-4">
                     {turn.streaming && !turn.content ? (
                       <ThinkingIndicator />
@@ -602,6 +602,27 @@ function AnswerMeta({ turn, onRegenerate }: { turn: Turn; onRegenerate?: () => v
   const [vote, setVote] = useState<"up" | "down" | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const sources = turn.sources ?? [];
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // A citation chip in this answer asks for a source card: open the list,
+  // then scroll to the card and flash it.
+  useEffect(() => {
+    const root = rootRef.current?.closest("[data-answer]");
+    if (!root) return;
+    const onCite = (e: Event) => {
+      const index = (e as CustomEvent<number>).detail;
+      setSourcesOpen(true);
+      setTimeout(() => {
+        const el = root.querySelector<HTMLElement>(`[data-source-index="${index}"]`);
+        if (!el) return;
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.classList.add("source-flash");
+        setTimeout(() => el.classList.remove("source-flash"), 1400);
+      }, 300);
+    };
+    root.addEventListener("cite", onCite);
+    return () => root.removeEventListener("cite", onCite);
+  }, []);
 
   function sendFeedback(helpful: boolean) {
     setVote(helpful ? "up" : "down");
@@ -610,7 +631,7 @@ function AnswerMeta({ turn, onRegenerate }: { turn: Turn; onRegenerate?: () => v
   }
 
   return (
-    <div className="mt-3 space-y-3">
+    <div ref={rootRef} className="mt-3 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         {turn.confidence && <ConfidenceBadge level={turn.confidence} />}
         {typeof turn.grounding === "number" && <GroundingBadge score={turn.grounding} />}

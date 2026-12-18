@@ -53,3 +53,30 @@ def test_admin_stats(client):
     resp = client.get("/api/v1/admin/stats")
     assert resp.status_code == 200
     assert "chunk_count" in resp.json()
+
+
+def test_upload_rejects_unsupported_type(client):
+    resp = client.post("/api/v1/documents/upload", files={"files": ("notes.exe", b"MZ", "application/octet-stream")})
+    assert resp.status_code == 400
+    assert "Unsupported file type" in resp.json()["detail"]
+
+
+def test_upload_rejects_empty_file(client):
+    resp = client.post("/api/v1/documents/upload", files={"files": ("empty.txt", b"", "text/plain")})
+    assert resp.status_code == 400
+    assert "empty" in resp.json()["detail"]
+
+
+def test_upload_batch_with_one_bad_file_saves_nothing(client, tmp_path, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "upload_dir", str(tmp_path))
+    resp = client.post(
+        "/api/v1/documents/upload",
+        files=[
+            ("files", ("../../escape.txt", b"hello", "text/plain")),
+            ("files", ("bad.exe", b"MZ", "application/octet-stream")),
+        ],
+    )
+    assert resp.status_code == 400
+    assert list(tmp_path.iterdir()) == []

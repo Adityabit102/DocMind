@@ -47,22 +47,31 @@ async def upload_documents(
     records: list[DocumentRecord] = []
     job_ids: list[str] = []
     owner_id = user.id if user else None
+    # Check every file before saving any, so one bad file in a batch does not
+    # leave the others half-uploaded. Keep only the base name: a client can send
+    # "../../x.pdf" as the filename, which must not escape the upload folder.
+    staged: list[tuple[str, bytes]] = []
     for upload in files:
-        if not is_supported(upload.filename or ""):
+        name = os.path.basename((upload.filename or "").replace("\\", "/"))
+        if not name or not is_supported(name):
             raise HTTPException(
                 status_code=400,
                 detail=f"Unsupported file type. Supported: {sorted(SUPPORTED_EXTENSIONS)}",
             )
         data = await upload.read()
         if len(data) > settings.max_upload_size_bytes:
-            raise HTTPException(status_code=413, detail="File exceeds size limit")
-        dest = os.path.join(settings.upload_dir, upload.filename)  # type: ignore[arg-type]
+            raise HTTPException(status_code=413, detail=f"{name} is larger than the upload limit")
+        if not data:
+            raise HTTPException(status_code=400, detail=f"{name} is empty")
+        staged.append((name, data))
+    for name, data in staged:
+        dest = os.path.join(settings.upload_dir, name)
         with open(dest, "wb") as fh:
             fh.write(data)
         records.append(
             DocumentRecord(
-                filename=upload.filename or "unknown",
-                file_type=os.path.splitext(upload.filename or "")[1].lstrip(".").lower(),
+                filename=name,
+                file_type=os.path.splitext(name)[1].lstrip(".").lower(),
                 file_size_bytes=len(data),
             )
         )

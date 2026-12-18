@@ -41,7 +41,7 @@ export function SourceCard({
   const [open, setOpen] = useState(false);
   const cited = answer ? bestSentence(source.text, answer) : null;
   return (
-    <div id={`source-${index}`} className="card-cream overflow-hidden scroll-mt-24">
+    <div data-source-index={index} className="card-cream overflow-hidden scroll-mt-24">
       <button
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"

@@ -5,7 +5,6 @@ import type {
   DocumentRecord,
   DriftStatus,
   EvaluationResult,
-  QueryResponse,
   SourceChunk,
 } from "./types";
 
@@ -36,16 +35,10 @@ export class ApiError extends Error {
 }
 
 export const api = {
-  health: () => http<{ status: string }>("/api/v1/health"),
-
   // Documents
   listDocuments: () => http<DocumentRecord[]>("/api/v1/documents"),
   deleteDocument: (id: string) =>
     http<{ status: string }>(`/api/v1/documents/${id}`, { method: "DELETE" }),
-  documentChunks: (id: string) =>
-    http<
-      { chunk_id: string; page_number: number; char_count: number; text: string }[]
-    >(`/api/v1/documents/${id}/chunks`),
   async upload(
     files: FileList | File[],
   ): Promise<{ documents: DocumentRecord[]; job_ids: string[] }> {
@@ -55,7 +48,15 @@ export const api = {
       method: "POST",
       body: form,
     });
-    if (!res.ok) throw new ApiError(res.status, "Upload failed");
+    if (!res.ok) {
+      let detail = "Upload failed";
+      try {
+        detail = (await res.json()).detail ?? detail;
+      } catch {
+        /* non-JSON error body */
+      }
+      throw new ApiError(res.status, detail);
+    }
     return res.json();
   },
   jobStatus: (id: string) =>
@@ -68,11 +69,6 @@ export const api = {
     }>(`/api/v1/documents/jobs/${id}`),
 
   // Query
-  query: (body: Record<string, unknown>) =>
-    http<QueryResponse>("/api/v1/query", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   followups: (question: string, answer: string) =>
     http<{ followups: string[] }>("/api/v1/query/followups", {
       method: "POST",
@@ -151,7 +147,14 @@ export async function streamQuery(
     return;
   }
   if (!res.ok || !res.body) {
-    onError?.(`Request failed (${res.status})`);
+    let detail = `Request failed (${res.status})`;
+    try {
+      const body = await res.json();
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch {
+      /* non-JSON error body */
+    }
+    onError?.(detail);
     return;
   }
   const reader = res.body.getReader();

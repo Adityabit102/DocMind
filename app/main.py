@@ -10,8 +10,10 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+import openai
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
@@ -93,6 +95,18 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     logger.info("DocMind backend shutting down")
 
 
+def _llm_rate_limited(_: Request, exc: Exception) -> JSONResponse:
+    """The LLM provider refused the call (quota used up): say so instead of a 500."""
+    logger.warning("LLM rate limit: %s", exc)
+    return JSONResponse(
+        status_code=429,
+        content={
+            "detail": "The language model's usage limit has been reached. "
+            "Please try again in a few minutes."
+        },
+    )
+
+
 def create_app() -> FastAPI:
     """Application factory."""
     settings = get_settings()
@@ -106,6 +120,7 @@ def create_app() -> FastAPI:
     # SlowAPI rate limiting.
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.add_exception_handler(openai.RateLimitError, _llm_rate_limited)
 
     # Middleware (outermost first).
     app.add_middleware(

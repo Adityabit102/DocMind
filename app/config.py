@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     groq_base_url: str = "https://api.groq.com/openai/v1"
     ollama_base_url: str = "http://localhost:11434"
     llm_model: str = "llama3"
+    # Comma-separated models on the same provider to try when the main model
+    # hits its rate limit (Groq's free tier allows 100 requests a day per model).
+    llm_fallback_models: str = ""
     llm_temperature: float = Field(default=0.0, ge=0.0, le=1.0)
     llm_max_tokens: int = Field(default=1024, ge=128, le=8192)
 

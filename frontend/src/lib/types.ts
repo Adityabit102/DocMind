@@ -36,24 +36,6 @@ export interface SentenceSupport {
   overlap: number;
 }
 
-export interface QueryResponse {
-  query_id: string;
-  session_id: string;
-  answer: string;
-  sources: SourceChunk[];
-  confidence: Confidence;
-  confidence_score: number;
-  grounding_score?: number | null;
-  sentence_support?: SentenceSupport[];
-  retrieval_mode: string;
-  llm_model: string;
-  prompt_tokens: number;
-  completion_tokens: number;
-  cost_usd: number;
-  latency_ms: number;
-  cache_hit: boolean;
-}
-
 export interface AppSettings {
   llm_provider: string;
   llm_model: string;

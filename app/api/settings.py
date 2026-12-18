@@ -62,12 +62,11 @@ def update_settings(patch: SettingsPatch) -> SettingsResponse:
     for field, value in applied.items():
         if hasattr(s, field):
             setattr(s, field, value)
-    # Embeddings/LLM factories are cached — clear so new settings take effect.
-    from rag.generation.llm_factory import get_llm
+    # The embedding model is cached — clear it so a new model takes effect.
+    # (The LLM is built per request from settings, so it needs no reset.)
     from rag.ingestion.embedder import get_embeddings
 
     get_embeddings.cache_clear()
-    get_llm.cache_clear()
     if applied:
         persist_settings_to_env(applied)
     return _to_response()

@@ -11,17 +11,19 @@ import type { SentenceSupport, SourceChunk } from "@/lib/types";
  */
 const CITATION_RE = /\[Source:\s*([^,\]]+?)\s*,\s*Page:\s*([^\]]+?)\]/g;
 
-function onCiteClick(filename: string, page: string, sources: SourceChunk[]) {
+function onCiteClick(
+  chip: HTMLElement,
+  filename: string,
+  page: string,
+  sources: SourceChunk[],
+) {
   const idx = sources.findIndex(
     (s) => s.filename === filename.trim() && String(s.page_number) === page.trim(),
   );
   const target = idx >= 0 ? idx : sources.findIndex((s) => s.filename === filename.trim());
   if (target < 0) return;
-  const el = document.getElementById(`source-${target}`);
-  if (!el) return;
-  el.scrollIntoView({ behavior: "smooth", block: "center" });
-  el.classList.add("source-flash");
-  setTimeout(() => el.classList.remove("source-flash"), 1400);
+  // The answer's source list lives beside this text; it opens and scrolls itself.
+  chip.closest("[data-answer]")?.dispatchEvent(new CustomEvent("cite", { detail: target }));
 }
 
 function renderWithCitations(text: string, sources: SourceChunk[]) {
@@ -36,7 +38,7 @@ function renderWithCitations(text: string, sources: SourceChunk[]) {
     parts.push(
       <button
         key={`c-${key++}`}
-        onClick={() => onCiteClick(file, page, sources)}
+        onClick={(e) => onCiteClick(e.currentTarget, file, page, sources)}
         className="mx-0.5 inline-flex items-center rounded border border-sand bg-cream px-1 font-mono text-[10px] text-ink-700 align-baseline hover:bg-paper"
         title={`Jump to ${file.trim()} · p.${page.trim()}`}
       >

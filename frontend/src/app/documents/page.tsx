@@ -67,8 +67,8 @@ export default function DocumentsPage() {
       refresh();
       // Clear the progress list shortly after completion.
       setTimeout(() => setJobs([]), 1500);
-    } catch {
-      setError("Upload failed.");
+    } catch (e) {
+      setError(e instanceof Error && e.message ? e.message : "Upload failed.");
     } finally {
       setUploading(false);
     }

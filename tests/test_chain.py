@@ -46,3 +46,34 @@ def test_memory_clear():
     mem.add_turn("a", "b")
     mem.clear()
     assert mem.turns == []
+
+
+def test_clean_llm_text_maps_model_typography():
+    from rag.generation.chain import clean_llm_text
+
+    raw = "Up to 10 days by 31 March for VT‑SKB【Source: a.pdf, Page: 1】"
+    assert clean_llm_text(raw) == "Up to 10 days by 31 March for VT-SKB[Source: a.pdf, Page: 1]"
+
+
+def test_abstention_is_detected_with_curly_apostrophe():
+    from rag.generation.chain import is_abstention
+
+    assert is_abstention("I don’t have enough information in the provided documents to answer that.")
+    assert is_abstention("I don't have enough information in the provided documents to answer that.")
+    assert not is_abstention("You get 24 days of annual leave.")
+
+
+def test_build_llm_adds_rate_limit_fallbacks():
+    from app.config import Settings
+    from rag.generation.llm_factory import build_llm
+
+    s = Settings(
+        llm_provider="groq",
+        groq_api_key="test-key",
+        llm_model="main-model",
+        llm_fallback_models="backup-a, backup-b",
+    )
+    llm = build_llm(s)
+    assert llm.runnable.model_name == "main-model"
+    assert [f.model_name for f in llm.fallbacks] == ["backup-a", "backup-b"]
+    assert build_llm(s, temperature=0.5).runnable.temperature == 0.5

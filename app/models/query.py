@@ -53,7 +53,6 @@ class QueryRequest(BaseModel):
     enable_hyde: bool | None = None
     enable_reranking: bool | None = None
     enable_context_compression: bool | None = None
-    enable_cache: bool | None = None
 
 
 class QueryResponse(BaseModel):

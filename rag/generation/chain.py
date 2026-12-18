@@ -37,6 +37,21 @@ _NO_CONTEXT = "I don't have enough information in the provided documents to answ
 _CRAG_THRESHOLD = 0.2
 
 
+# Some models (gpt-oss) answer with typographic characters that break citation
+# parsing and copy/paste: 【Source…】 brackets, non-breaking hyphens and spaces.
+_CLEAN = str.maketrans({"\u3010": "[", "\u3011": "]", "\u2011": "-", "\u202f": " ", "\u00a0": " "})
+
+
+def clean_llm_text(text: str) -> str:
+    """Map model typography to plain characters (safe on single stream tokens)."""
+    return text.translate(_CLEAN)
+
+
+def is_abstention(answer: str) -> bool:
+    """True when the answer is the "not enough information" refusal."""
+    return "don't have enough information" in answer.lower().replace("\u2019", "'")
+
+
 def _load_prompt(name: str) -> str:
     with open(os.path.join(_PROMPTS_DIR, name), encoding="utf-8") as fh:
         return fh.read()
@@ -118,7 +133,9 @@ class RAGChain:
     ) -> tuple[list[tuple[Document, float]], str]:
         s = self.settings
         search_query = query
-        if s.enable_query_expansion and memory and memory.turns:
+        # A follow-up ("is there a time limit for it?") only makes sense with the
+        # earlier turns, so turn it into a standalone question before searching.
+        if memory and memory.turns:
             search_query = rewrite_query(query, self.llm, memory.as_text())
 
         # Document/tag scoping is applied *after* retrieval, so widen the
@@ -143,27 +160,34 @@ class RAGChain:
         if s.chunk_strategy == "parent":
             docs = expand_to_parents(docs, self.store)
 
-        top_k = overrides.top_k or s.reranker_top_k
+        # ``overrides.top_k`` sizes the candidate pool (see build_retriever); the
+        # LLM always gets the reranker's best ``reranker_top_k`` passages.
+        top_k = s.reranker_top_k
+        use_rerank = (
+            overrides.enable_reranking if overrides.enable_reranking is not None else s.enable_reranking
+        )
 
-        def _rank(candidates: list[Document]) -> list[tuple[Document, float]]:
+        def _rank(candidates: list[Document], q: str) -> list[tuple[Document, float]]:
             # Rerank the *full* candidate set once; CRAG and the final top-k both
             # read from this single pass (the cross-encoder scores every pair
             # regardless of top_k, so a second call would just redo the work).
-            if s.enable_reranking and candidates:
-                return rerank(query, candidates, top_k=len(candidates))
+            if use_rerank and candidates:
+                return rerank(q, candidates, top_k=len(candidates))
             return [(d, 1.0 / (i + 1)) for i, d in enumerate(candidates)]
 
-        scored_all = _rank(docs)
-        # CRAG: if even the best reranked chunk is weak, rewrite the query and
-        # retrieve once more. Uses the already-computed top score — no extra rerank.
-        if s.enable_crag and s.enable_reranking and scored_all and scored_all[0][1] < _CRAG_THRESHOLD:
-            refined = deduplicate(
-                filter_documents(retriever.invoke(rewrite_query(query, self.llm, "")), overrides)
-            )
+        scored_all = _rank(docs, search_query)
+        # CRAG: if even the best reranked chunk is weak, rewrite the query (fixes
+        # typos, expands short questions) and retrieve once more. Keep whichever
+        # attempt found the stronger evidence.
+        if s.enable_crag and use_rerank and scored_all and scored_all[0][1] < _CRAG_THRESHOLD:
+            rewritten = rewrite_query(search_query, self.llm, "")
+            refined = deduplicate(filter_documents(retriever.invoke(rewritten), overrides))
             if s.chunk_strategy == "parent":
                 refined = expand_to_parents(refined, self.store)
             if refined:
-                scored_all = _rank(refined)
+                retry = _rank(refined, rewritten)
+                if retry[0][1] > scored_all[0][1]:
+                    scored_all = retry
         scored = scored_all[:top_k]
         if s.enable_neighbor_expansion and s.chunk_strategy != "parent":
             scored = self._add_page_neighbors(scored)
@@ -231,7 +255,7 @@ class RAGChain:
         context = format_docs_with_citations(docs)
         prompt = self._build_prompt(memory)
         chain = prompt | self.llm | StrOutputParser()
-        answer = chain.invoke({"context": context, "question": query})
+        answer = clean_llm_text(chain.invoke({"context": context, "question": query}))
 
         # Self-RAG: reflect on grounding; abstain if the answer isn't supported.
         grounding_score: float | None = None
@@ -253,13 +277,17 @@ class RAGChain:
             )
 
         top_score = max(s for _, s in scored)
+        confidence = _confidence(top_score)
+        if is_abstention(answer):
+            # Strong retrieval scores mean nothing if the model found no answer.
+            confidence = ConfidenceLevel.LOW
         prompt_tokens = approx_tokens(context + query + self._system)
         completion_tokens = approx_tokens(answer)
         cost = estimate_cost(self.settings.llm_model, prompt_tokens, completion_tokens)
         return GenerationResult(
             answer=answer,
             sources=_to_source_dicts(scored),
-            confidence=_confidence(top_score),
+            confidence=confidence,
             confidence_score=round(float(top_score), 4),
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,

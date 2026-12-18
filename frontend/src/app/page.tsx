@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Scene3D } from "@/components/three/Scene3D";
 import { Reveal } from "@/components/framer/Reveal";
 import { TextArrowCTA } from "@/components/framer/TextArrowCTA";
@@ -36,9 +35,7 @@ export default function Home() {
             citation on every line — so you can verify, not just trust.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-4">
-            <Link href="/chat">
-              <CircleExpandButton>Start asking</CircleExpandButton>
-            </Link>
+            <CircleExpandButton href="/chat">Start asking</CircleExpandButton>
             <TextArrowCTA href="/documents">Upload documents</TextArrowCTA>
           </div>
         </div>
@@ -107,9 +104,9 @@ export default function Home() {
                 comes back with its receipts.
               </p>
             </div>
-            <Link href="/chat">
-              <CircleExpandButton className="bg-paper">Open the chat</CircleExpandButton>
-            </Link>
+            <CircleExpandButton href="/chat" className="bg-paper">
+              Open the chat
+            </CircleExpandButton>
           </div>
         </Reveal>
       </section>

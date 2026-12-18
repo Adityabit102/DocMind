@@ -22,7 +22,7 @@ drift detection, and full observability.
 
 - **Backend:** FastAPI + LangChain (LCEL) + FAISS + BM25 — REST API with SSE streaming.
 - **Frontend:** Next.js + React (Three.js / React Three Fiber 3D, Framer Motion), custom-crafted.
-- **Local-first:** runs with **no API keys** (HuggingFace embeddings + Ollama). OpenAI/Anthropic optional.
+- **Local-first:** runs with **no API keys** (HuggingFace embeddings + Ollama). Groq/OpenAI/Anthropic optional.
 
 ---
 
@@ -89,10 +89,49 @@ graph), built with React Three Fiber and animated with Framer Motion.
         ┌─────────────────────────┼──────────────────────────┐
    Ingestion                 Retrieval                   Generation
    load→split→embed→     FAISS + BM25 → RRF →         LCEL chain → LLM
-   FAISS+BM25 index      rerank → CRAG/compress        (OpenAI/Claude/Ollama)
+   FAISS+BM25 index      rerank → CRAG/compress        (Groq/OpenAI/Claude/Ollama)
                                   │
                        Cache · RAGAS eval · Drift · Prometheus · Audit logs
 ```
+
+### How a question is answered
+
+1. **Ingestion.** Each file is loaded (PDFs one page at a time), split into
+   ~1,000-character chunks with 200 characters of overlap, and tagged with file
+   name, page, chunk index and character offset so every chunk can be cited.
+2. **Search, two ways.** FAISS (all-MiniLM-L6-v2 embeddings) finds chunks with
+   the same *meaning* even when the words differ ("sick leave" vs "medical
+   leave"). BM25 finds chunks with the same *words*, which matters for exact
+   terms like `VT-SKB`, `min_price` or a policy number that embeddings blur.
+   BM25 uses a lowercase, punctuation-free tokenizer, so "Problems" matches
+   "problems". The two ranked lists are merged with weighted reciprocal rank
+   fusion (dense 0.6, BM25 0.4).
+3. **Follow-ups.** In a conversation, the question is first rewritten into a
+   standalone one ("is there a time limit for it?" becomes "is there a time
+   limit for paternity leave?"). Optional query expansion adds three LLM
+   rephrasings.
+4. **Dedupe and rerank.** Duplicates are removed by (document, page, offset),
+   then a cross-encoder (ms-marco-MiniLM-L-6-v2) scores every candidate
+   against the question. The top 5 go to the model, each followed by the next
+   chunk from the same page, so a list split across two chunks stays whole.
+5. **Corrective retry (CRAG).** If the best score is under 0.2, the question
+   is rewritten (fixing typos, expanding short questions) and searched again;
+   the stronger of the two attempts is kept.
+6. **Answer.** The LLM answers only from those chunks, citing
+   `[Source: file, Page: N]`, or says it doesn't have enough information. The
+   top cross-encoder score becomes the confidence label (high ≥ 0.5,
+   medium ≥ 0.25); a refusal is always shown as low confidence.
+
+The **Top-k** slider in the chat sets how many candidates each search returns;
+the answer always uses the reranker's best 5 (`RERANKER_TOP_K`).
+
+### Hosted demo
+
+The Hugging Face Space runs the backend in Docker on a free CPU, with the index
+saved to a Hugging Face dataset so it survives restarts. Answers come from
+`openai/gpt-oss-120b` on Groq. Groq's free tier allows 100 requests a day per
+model, so `LLM_FALLBACK_MODELS=openai/gpt-oss-20b` takes over when the main
+model is rate-limited, and the UI shows a clear message if both are used up.
 
 See `PRD (1).md`, `TECHSTACK (1).md`, and `FEATURES_COMPLETE.md` for the full spec,
 and [TODO.md](TODO.md) for the phased build plan and status.

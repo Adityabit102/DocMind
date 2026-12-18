@@ -18,7 +18,7 @@ from app.models.query import (
     RegenerateRequest,
     SourceChunk,
 )
-from rag.generation.chain import RAGChain
+from rag.generation.chain import RAGChain, clean_llm_text, is_abstention
 from rag.generation.llm_factory import build_llm
 from rag.generation.memory import ConversationMemory
 from rag.retrieval.factory import RetrievalOverrides
@@ -97,6 +97,7 @@ def _overrides(req: QueryRequest) -> RetrievalOverrides:
         top_k=req.top_k,
         enable_query_expansion=req.enable_query_expansion,
         enable_hyde=req.enable_hyde,
+        enable_reranking=req.enable_reranking,
         enable_context_compression=req.enable_context_compression,
         document_ids=req.document_ids,
         tags=req.tags,
@@ -123,7 +124,7 @@ def query(req: QueryRequest, settings: Settings = Depends(get_settings)) -> Quer
     if state.store.is_empty:
         raise HTTPException(status_code=409, detail="No documents indexed yet")
 
-    llm = build_llm(settings, streaming=False)
+    llm = build_llm(settings, streaming=False, temperature=req.temperature)
     chain = RAGChain(state.store, llm, settings)
     memory = _memory_from_history(req.chat_history) or _memory_for(req.session_id, state)
     result = chain.answer(req.question, _overrides(req), memory)
@@ -161,21 +162,39 @@ async def query_stream(req: QueryRequest, settings: Settings = Depends(get_setti
     import time
 
     start = time.perf_counter()
-    chain = RAGChain(state.store, build_llm(settings, streaming=True), settings)
+    chain = RAGChain(
+        state.store, build_llm(settings, streaming=True, temperature=req.temperature), settings
+    )
     memory = _memory_from_history(req.chat_history) or _memory_for(req.session_id, state)
     token_iter, sources, meta = chain.stream(req.question, _overrides(req), memory)
 
     async def event_generator():  # type: ignore[no-untyped-def]
+        import openai
+
         from rag.evaluation.grounding import sentence_support
 
         collected: list[str] = []
-        for chunk in token_iter:
-            text = getattr(chunk, "content", None) or (chunk if isinstance(chunk, str) else "")
-            if text:
-                collected.append(text)
-                yield {"event": "token", "data": json.dumps({"token": text})}
+        try:
+            for chunk in token_iter:
+                text = getattr(chunk, "content", None) or (chunk if isinstance(chunk, str) else "")
+                text = clean_llm_text(text) if isinstance(text, str) else ""
+                if text:
+                    collected.append(text)
+                    yield {"event": "token", "data": json.dumps({"token": text})}
+        except openai.RateLimitError:
+            yield {
+                "event": "error",
+                "data": json.dumps(
+                    {
+                        "error": "The language model's usage limit has been reached. "
+                        "Please try again in a few minutes."
+                    }
+                ),
+            }
+            return
         # Grounding is computed post-generation against the cited chunks.
         answer = "".join(collected)
+        confidence = "low" if is_abstention(answer) else meta.confidence.value
         spans = sentence_support(answer, [s.get("text", "") for s in sources])
         scored = [s for s in spans if s["text"].strip()]
         grounding = (
@@ -197,7 +216,7 @@ async def query_stream(req: QueryRequest, settings: Settings = Depends(get_setti
             state.query_logs.append(
                 {
                     "answer": answer,
-                    "confidence": meta.confidence.value,
+                    "confidence": confidence,
                     "confidence_score": meta.confidence_score,
                     "retrieval_mode": meta.retrieval_mode,
                     "llm_model": meta.llm_model,
@@ -213,7 +232,7 @@ async def query_stream(req: QueryRequest, settings: Settings = Depends(get_setti
                 {
                     "sources": sources,
                     "meta": {
-                        "confidence": meta.confidence.value,
+                        "confidence": confidence,
                         "confidence_score": meta.confidence_score,
                         "grounding_score": grounding,
                         "sentence_support": spans,
