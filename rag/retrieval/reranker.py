@@ -94,15 +94,27 @@ def rerank(
     return _cross_encoder_rerank(query, candidates, top_k)
 
 
+def chunk_key(doc: Document) -> tuple:
+    """Identity of a chunk within the index: (document_id, page_number, char_offset)."""
+    meta = doc.metadata
+    return (
+        meta.get("document_id", ""),
+        meta.get("page_number"),
+        meta.get("char_offset", doc.page_content[:128]),
+    )
+
+
 def deduplicate(docs: list[Document]) -> list[Document]:
-    """Drop near-identical chunks (same document_id + char_offset, or exact text)."""
+    """Drop repeated chunks: same document, page and character offset.
+
+    ``char_offset`` is relative to the page for paged sources (PyPDFLoader emits
+    one Document per page), so it is only unique together with ``page_number``.
+    Keying on offset alone collapsed every page's first chunk into one.
+    """
     seen: set = set()
     unique: list[Document] = []
     for doc in docs:
-        key = (
-            doc.metadata.get("document_id", ""),
-            doc.metadata.get("char_offset", doc.page_content[:128]),
-        )
+        key = chunk_key(doc)
         if key not in seen:
             seen.add(key)
             unique.append(doc)

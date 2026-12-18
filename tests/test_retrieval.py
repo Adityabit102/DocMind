@@ -31,6 +31,48 @@ def test_deduplicate_removes_repeats():
     assert len(deduplicate([a, dup, other])) == 2
 
 
+def test_deduplicate_keeps_first_chunk_of_every_page():
+    # PDF chunks restart char_offset at 0 on each page; they are not duplicates.
+    p1 = Document(page_content="cover", metadata={"document_id": "d1", "page_number": 1, "char_offset": 0})
+    p2 = Document(page_content="contents", metadata={"document_id": "d1", "page_number": 2, "char_offset": 0})
+    again = Document(page_content="contents", metadata={"document_id": "d1", "page_number": 2, "char_offset": 0})
+    assert [d.page_content for d in deduplicate([p1, p2, again])] == ["cover", "contents"]
+
+
+def test_bm25_is_case_and_punctuation_insensitive():
+    from rag.retrieval.bm25_retriever import build_bm25_retriever
+
+    chunks = [
+        Document(page_content="Problems in This Guide #001 Two Sum", metadata={}),
+        Document(page_content="def two_sum(nums): return []", metadata={}),
+        Document(page_content="Climbing stairs with dynamic programming", metadata={}),
+    ]
+    top = build_bm25_retriever(chunks, k=1).invoke("how many problems are in this guide?")
+    assert top[0].page_content.startswith("Problems in This Guide")
+
+
+def test_neighbor_expansion_adds_same_page_tail_only():
+    from types import SimpleNamespace
+
+    from rag.generation.chain import RAGChain
+
+    def chunk(i: int, page: int) -> Document:
+        return Document(
+            page_content=f"chunk {i}",
+            metadata={"document_id": "d1", "chunk_index": i, "page_number": page, "char_offset": i * 10},
+        )
+
+    chunks = [chunk(0, 1), chunk(1, 1), chunk(2, 2)]
+    rag = RAGChain.__new__(RAGChain)
+    rag.store = SimpleNamespace(chunks=chunks)
+    out = rag._add_page_neighbors([(chunks[0], 0.9), (chunks[1], 0.1)])
+    assert [d.metadata["chunk_index"] for d, _ in out] == [0, 1]  # no duplicate of 1
+    out = rag._add_page_neighbors([(chunks[0], 0.9)])
+    assert [(d.metadata["chunk_index"], s) for d, s in out] == [(0, 0.9), (1, 0.0)]
+    out = rag._add_page_neighbors([(chunks[1], 0.9)])
+    assert [d.metadata["chunk_index"] for d, _ in out] == [1]  # chunk 2 is on another page
+
+
 def test_crag_flags_irrelevant():
     docs = [_doc("completely unrelated cooking recipe", "d1", 0)]
     verdict = evaluate_relevance("quarterly financial revenue figures", docs, threshold=0.5)

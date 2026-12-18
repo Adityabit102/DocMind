@@ -38,7 +38,7 @@ In the Space → **Settings → Variables and secrets**, add:
 ```
 GROQ_API_KEY      = gsk_your_fresh_key
 LLM_PROVIDER      = groq
-LLM_MODEL         = llama-3.3-70b-versatile
+LLM_MODEL         = openai/gpt-oss-120b
 HF_TOKEN          = hf_your_write_token
 HF_DATASET_REPO   = <your-hf-username>/docmind-data
 CORS_ORIGINS      = https://<your-app>.vercel.app
@@ -99,7 +99,7 @@ Edit `.env` and set at minimum:
 DOMAIN=docmind.example.com
 LLM_PROVIDER=groq
 GROQ_API_KEY=gsk_your_fresh_key          # rotate the old one!
-LLM_MODEL=llama-3.3-70b-versatile
+LLM_MODEL=openai/gpt-oss-120b
 CORS_ORIGINS=https://docmind.example.com
 # If you enable accounts later:
 # ENABLE_AUTH=true

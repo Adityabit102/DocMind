@@ -29,7 +29,7 @@ from rag.ingestion.indexer import IndexStore
 from rag.retrieval.factory import RetrievalOverrides, build_retriever, filter_documents
 from rag.retrieval.parent_expansion import expand_to_parents
 from rag.retrieval.query_expansion import hyde_query, rewrite_query
-from rag.retrieval.reranker import deduplicate, rerank
+from rag.retrieval.reranker import chunk_key, deduplicate, rerank
 
 _PROMPTS_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "prompts")
 _NO_CONTEXT = "I don't have enough information in the provided documents to answer that."
@@ -165,7 +165,38 @@ class RAGChain:
             if refined:
                 scored_all = _rank(refined)
         scored = scored_all[:top_k]
+        if s.enable_neighbor_expansion and s.chunk_strategy != "parent":
+            scored = self._add_page_neighbors(scored)
         return scored, search_query
+
+    def _add_page_neighbors(
+        self, scored: list[tuple[Document, float]]
+    ) -> list[tuple[Document, float]]:
+        """Follow each selected chunk with the next chunk from the same page.
+
+        The splitter cuts long lists and passages at ~chunk_size characters. The
+        tail half often has no heading, so the reranker scores it near zero even
+        when the head half ranks first (e.g. a contents page split across two
+        chunks). Neighbours are added with score 0.0, so confidence is unchanged.
+        """
+        by_pos = {
+            (c.metadata.get("document_id"), c.metadata.get("chunk_index")): c
+            for c in self.store.chunks
+        }
+        have = {chunk_key(d) for d, _ in scored}
+        out: list[tuple[Document, float]] = []
+        for doc, score in scored:
+            out.append((doc, score))
+            meta = doc.metadata
+            nxt = by_pos.get((meta.get("document_id"), meta.get("chunk_index", -2) + 1))
+            if (
+                nxt is not None
+                and nxt.metadata.get("page_number") == meta.get("page_number")
+                and chunk_key(nxt) not in have
+            ):
+                out.append((nxt, 0.0))
+                have.add(chunk_key(nxt))
+        return out
 
     def _build_prompt(self, memory: ConversationMemory | None):  # type: ignore[no-untyped-def]
         messages: list[tuple[str, str]] = [("system", self._system)]

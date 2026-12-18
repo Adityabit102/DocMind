@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     enable_reranking: bool = True
     enable_context_compression: bool = False
     enable_crag: bool = True
+    # After reranking, also pass the next chunk from the same page, so a list or
+    # passage the splitter cut in two reaches the LLM whole.
+    enable_neighbor_expansion: bool = True
     enable_self_rag: bool = False
 
     # ── Cache ────────────────────────────────────────────────────────

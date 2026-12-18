@@ -18,6 +18,7 @@ from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 
 from app.config import get_settings
+from rag.retrieval.reranker import chunk_key
 
 
 def build_hybrid_retriever(
@@ -38,16 +39,13 @@ def reciprocal_rank_fusion(
 ) -> list[Document]:
     """Merge several ranked result lists into one via RRF.
 
-    score(d) = Σ 1 / (k + rank_i(d)). Documents are keyed by (source, offset).
+    score(d) = Σ 1 / (k + rank_i(d)). Documents are keyed by (document, page, offset).
     """
     scores: dict[tuple, float] = defaultdict(float)
     by_key: dict[tuple, Document] = {}
     for results in ranked_lists:
         for rank, doc in enumerate(results):
-            key = (
-                doc.metadata.get("document_id", ""),
-                doc.metadata.get("char_offset", doc.page_content[:64]),
-            )
+            key = chunk_key(doc)
             scores[key] += 1.0 / (k + rank + 1)
             by_key.setdefault(key, doc)
     ordered = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
